@@ -1,0 +1,54 @@
+name: Fork build
+
+# Fork-only workflow. It is not part of upstream.
+# It builds the portable Windows zip for one ref. Start it by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to build
+        required: true
+        default: v0.7.0
+      run_checks:
+        description: Run scripts/check.ps1 -Scope Runtime before the build
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-build-${{ inputs.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pnpm
+        run: npm install --global pnpm@11.21.0
+      - name: Run runtime checks
+        if: ${{ inputs.run_checks }}
+        run: .\scripts\check.ps1 -Scope Runtime
+      - name: Build portable zip
+        run: .\scripts\build-release.ps1 -SkipInstaller
+      - name: Upload zip and checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: vodka-win64-${{ github.run_id }}
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          retention-days: 5
+          if-no-files-found: error
