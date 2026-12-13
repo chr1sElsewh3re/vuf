@@ -27,13 +27,17 @@ The numbers come from chat excerpts. Check them against the plan file when it is
 
 | Branch | Issue | State | Actions run | Result |
 | --- | --- | --- | --- | --- |
+| fix/1441-uploaded-slab-reuse | upstream PR #1441 | untested | 49126636473, success (checks and build), 20 minutes. Artifact vodka-win64-49126636473, 18 MB, expires 18 Dec 2026 | No reference run yet |
+| fix/1141-fdiv-arcp | upstream PR #1141 | untested | 49126673853, success (checks and build), 24 minutes. Artifact vodka-win64-49126673853, 18 MB, expires 18 Dec 2026 | No reference run yet |
+| fix/1276-dstorage-priority | upstream PR #1276 | untested | 49126729044, success (checks and build), 20 minutes. Artifact vodka-win64-49126729044, 18 MB, expires 18 Dec 2026 | No reference run yet |
 
 State is one of: untested, kept, dropped. At most three branches are untested.
 
-## Picked, waiting for checks
+## Untested branches from upstream pull requests
 
-Chris picked these three upstream pull requests on 13 Dec 2026. Each branch starts from v0.7.0 and holds the pull request's commit, cherry-picked with `-x`. A branch enters the table above as untested only after the workflow "Fork build" passes on it.
-The orchestrator read each full diff. No build or test has run yet. The numbers are the PR authors', not reference runs.
+Chris picked these three upstream pull requests on 13 Dec 2026. Each branch starts from v0.7.0 and holds the pull request's commit, cherry-picked with `-x`.
+The orchestrator read each full diff. On 13 Dec 2026 the workflow "Fork build" passed on each branch (runs above): runtime checks 0 failed, the PR's own new tests included, and the portable zip built. The numbers below are the PR authors', not reference runs.
+The zip hashes are not in the run logs. Check each zip against the SHA256SUMS.txt in its artifact on the PC.
 
 | Branch | Upstream PR, pinned head | Claim | What to watch |
 | --- | --- | --- | --- |
