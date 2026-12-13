@@ -30,6 +30,20 @@ The numbers come from chat excerpts. Check them against the plan file when it is
 
 State is one of: untested, kept, dropped. At most three branches are untested.
 
+## Picked, waiting for checks
+
+Chris picked these three upstream pull requests on 13 Dec 2026. Each branch starts from v0.7.0 and holds the pull request's commit, cherry-picked with `-x`. A branch enters the table above as untested only after the workflow "Fork build" passes on it.
+The orchestrator read each full diff. No build or test has run yet. The numbers are the PR authors', not reference runs.
+
+| Branch | Upstream PR, pinned head | Claim | What to watch |
+| --- | --- | --- | --- |
+| fix/1441-uploaded-slab-reuse | skuza-oss/vodka#1441, 5b83f7d6672afaafb9eca4e6494d237c114c0aaf | Reuse freed VRAM slab ranges for uploaded buffer objects. Author (RTX 3060 Ti 8 GB): "title memory copies" 1,098 -> 698 MiB, peak 7,507 -> 7,146 MiB | "title memory copies" (Pool::Copies) over the drive, VRAM peak, any corrupted geometry. On by default; `LARP_UPLOADED_SLAB_REUSE=0` turns it off. Assumption: safe because a copy is dropped only after the lists that use it are reset (shadow.rs comments, not proven) |
+| fix/1141-fdiv-arcp | skuza-oss/vodka#1141, 1dad346eb45023d4cc8e3c9d0a18097b679349c6 | Hardware reciprocal for `1.0/x` outside strict FP. Author (RTX 3060 8 GB): one compute shader 1.138 -> 0.731 ms per frame | Fps per draw band, picture (water, foam, sky). Changes the translator, so the whole shader cache rebuilds |
+| fix/1276-dstorage-priority | skuza-oss/vodka#1276, 748793c1cb0c7095bb40a275d60f7b0c53e9e1a1 | Storage workers level with the list translators. Author (Ryzen 5600X): read status wait p90 990 -> 437 ms | Hitches, blurry roads while driving, fps in the dense bands (more CPU contention possible). `LARP_DSTORAGE_PRIORITY=normal` turns it off |
+
+The review notes for these and the other candidates are in the project files (upstream-pr-candidates-2026-12-13.md), not in this repository.
+Two candidates need no fork build and can be tried on the official build in the tuning work: #732 (`LARP_SEND_AS_PREPARED_MIN_WEIGHT=128`) and #1008 (close stand-in: `LARP_COMPACT_TEXTURES=always`).
+
 ## Evidence fields for each reference run
 
 - Scene or route
