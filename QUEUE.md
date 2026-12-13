@@ -49,6 +49,17 @@ The zip hashes are not in the run logs. Check each zip against the SHA256SUMS.tx
 The review notes for these and the other candidates are in the project files (upstream-pr-candidates-2026-12-13.md), not in this repository.
 Two candidates need no fork build and can be tried on the official build in the tuning work: #732 (`LARP_SEND_AS_PREPARED_MIN_WEIGHT=128`) and #1008 (close stand-in: `LARP_COMPACT_TEXTURES=always`).
 
+## Built, waiting for an untested slot
+
+Own fixes from the source audit (13 Dec 2026). Each branch starts from v0.7.0 with a test commit and a fix commit; a fresh reviewer agreed with each diff.
+Both passed Fork build on 13 Dec 2026: branch check, runtime checks 0 failed (the new tests included), portable zip built.
+Each enters the Branches table as untested when an upstream branch above is kept or dropped. If its artifact has expired by then, build the same branch again.
+
+| Branch | Fix commit | Claim | Actions run | What to watch |
+| --- | --- | --- | --- | --- |
+| fix/audit-g2-split-barrier | 6c8b99a | A split barrier on a buffer waits at its second half only, not at both halves. Removes one global UAV barrier per barrier call that holds only first halves on buffers | 49140861869, success, 23 minutes. Artifact vodka-win64-49140861869, 18 MB, expires 18 Dec 2026. 8 new barrier tests pass | Fps per draw band, prep ms, hitches; any flicker or corruption |
+| fix/audit-v1-list-card-constants | fa67892 | A released list's 1 MiB card constants chunk goes to the next list (heap piece) instead of a new committed allocation per list. Spares unused for 2 s are freed, at most 128 kept | 49140895126, success, 23 minutes. Artifact vodka-win64-49140895126, 18 MB, expires 18 Dec 2026. 4 new tests pass; the D3D12 test is ignored in CI | Bind pool MB in "card memory summary" (`compare-runs.ps1 -Pool Bind`), prep ms |
+
 ## Evidence fields for each reference run
 
 - Scene or route
