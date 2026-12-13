@@ -15,7 +15,8 @@ The fork holds fixes for GPU performance, CPU performance and shaders only.
 
 - Do not commit to `main`. It mirrors upstream.
 - Do not open, comment on or close a pull request or an issue in skuza-oss/vodka. Only Chris does that.
-- Do not push to any repository other than this fork.
+- Do not push to any repository other than this fork and the private tuning repository of Chris.
+- Do not copy a file from the private tuning repository into this fork. Copy only numbers and short summaries, without user names and local paths.
 - Do not change code outside the scope that PLAN.md gives.
 - Do not state a performance result without numbers from a reference run that Chris did.
 - Label each statement that you did not verify as an assumption.

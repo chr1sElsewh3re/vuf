@@ -14,6 +14,15 @@ Test machine: Windows PC, RTX 3070 (8 GB). Test folder: %USERPROFILE%\v-t (build
 Official install: %LOCALAPPDATA%\VODKA. Its launcher keeps data, cache and launcher-config.json under %APPDATA%\app.skuza.vodka.
 Each test build gets its own vodka-portable.txt, cache folder and data folder (copy of backup).
 
+## Official reference
+
+Official VODKA v0.7.0, measured by Chris on 13 Dec 2026 in the tuning work (private tuning repository, STATUS.md).
+Settings: 2560x1440, DLSS Quality, preset M, frame generation 2x, cap 30, stream budget 3000, INT8 Auto - Precision, Ray Reconstruction off, LARP_DLSS_INT8_FG=1.
+Real FPS per draw band: 26.5 (2.5-5k), 25.6 (5-7k), 22.8 (7-9k), 22.0 (9k+).
+VRAM peak 6,943 MB of about 7,202 MB. 24 hitches in 9 minutes.
+The base build of the fork must reach these numbers within its own run-to-run noise. This run replaces the separate sanity run of the official binary.
+The numbers come from chat excerpts. Check them against the plan file when it is in the tuning repository.
+
 ## Branches
 
 | Branch | Issue | State | Actions run | Result |
