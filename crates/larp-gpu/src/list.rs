@@ -998,6 +998,9 @@ pub(crate) struct Barrier {
     last: u64,
 }
 
+/// A split barrier's first half: its second half transitions.
+const BEGIN_ONLY: u32 = 1;
+
 /// The barrier on host resources, or `None` if it names a resource the host
 /// GPU does not have (buffers so far), or is a transition of a texture:
 /// recorded here as the texture barrier it stands for
@@ -1014,8 +1017,6 @@ fn host_barrier(list: &crate::host::HostList, b: &Barrier) -> Option<Barrier> {
     };
     match b.kind {
         0 => {
-            // A split barrier's first half: its second half transitions.
-            const BEGIN_ONLY: u32 = 1;
             if b.flags & BEGIN_ONLY != 0 {
                 return None;
             }
@@ -1066,6 +1067,16 @@ const UAV_BARRIER: Barrier = Barrier {
     last: 0,
 };
 
+/// Whether `barriers` wait for every shader write on the buffers among
+/// them (`is_buffer`).
+fn waits_for_buffers(barriers: &[Barrier], is_buffer: impl Fn(This) -> bool) -> bool {
+    // Buffers have host copies, not resources the barrier can name: a
+    // barrier on one waits for every shader write before it.
+    barriers
+        .iter()
+        .any(|b| b.kind != 1 && !b.first.is_null() && is_buffer(b.first))
+}
+
 /// Returns the console's barrier "actions" (none).
 extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> u32 {
     let _zone = larp_tracy::zone_fine!("list: barrier");
@@ -1081,11 +1092,7 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
         LEGACY.with_borrow_mut(|host| {
             host.clear();
             host.extend(barriers.iter().filter_map(|b| host_barrier(list, b)));
-            // Buffers have host copies, not resources the barrier can name:
-            // a barrier on one waits for every shader write before it.
-            if barriers.iter().any(|b| {
-                b.kind != 1 && !b.first.is_null() && crate::resource::buffer_bytes(b.first).is_some()
-            }) {
+            if waits_for_buffers(barriers, |r| crate::resource::buffer_bytes(r).is_some()) {
                 host.push(UAV_BARRIER);
                 #[cfg(feature = "diagnostics")]
                 crate::copystat::add(crate::copystat::C::WaitsForBuffers, 1);
@@ -2991,3 +2998,71 @@ pub(crate) fn submitted_as(this: This) -> This {
 
 #[cfg(test)]
 mod wait_tests;
+
+#[cfg(test)]
+mod barrier_tests {
+    use super::{BEGIN_ONLY, Barrier, This, waits_for_buffers};
+
+    // Fake resources, told apart by address and never dereferenced.
+    const BUFFER: This = std::ptr::without_provenance(0x10);
+    const TEXTURE: This = std::ptr::without_provenance(0x20);
+    const END_ONLY: u32 = 2;
+
+    fn barrier(kind: u32, flags: u32, first: This) -> Barrier {
+        Barrier {
+            kind,
+            flags,
+            first,
+            second: 0,
+            last: 0,
+        }
+    }
+
+    fn waits(barriers: &[Barrier]) -> bool {
+        waits_for_buffers(barriers, |r| r == BUFFER)
+    }
+
+    #[test]
+    fn transition_of_a_buffer_waits() {
+        assert!(waits(&[barrier(0, 0, BUFFER)]));
+    }
+
+    #[test]
+    fn first_half_of_a_split_buffer_transition_does_not_wait() {
+        assert!(!waits(&[barrier(0, BEGIN_ONLY, BUFFER)]));
+    }
+
+    #[test]
+    fn second_half_of_a_split_buffer_transition_waits() {
+        assert!(waits(&[barrier(0, END_ONLY, BUFFER)]));
+    }
+
+    #[test]
+    fn split_buffer_transition_waits_at_its_second_half_alone() {
+        assert!(!waits(&[barrier(0, BEGIN_ONLY, BUFFER)]));
+        assert!(waits(&[barrier(0, END_ONLY, BUFFER)]));
+    }
+
+    #[test]
+    fn aliasing_barrier_on_a_buffer_does_not_wait() {
+        assert!(!waits(&[barrier(1, 0, BUFFER)]));
+    }
+
+    #[test]
+    fn unordered_access_barrier_on_a_buffer_waits() {
+        assert!(waits(&[barrier(2, 0, BUFFER)]));
+    }
+
+    #[test]
+    fn barrier_on_no_resource_does_not_wait() {
+        assert!(!waits(&[
+            barrier(0, 0, std::ptr::null()),
+            barrier(2, 0, std::ptr::null())
+        ]));
+    }
+
+    #[test]
+    fn barrier_on_a_texture_does_not_wait() {
+        assert!(!waits(&[barrier(0, 0, TEXTURE), barrier(2, 0, TEXTURE)]));
+    }
+}
