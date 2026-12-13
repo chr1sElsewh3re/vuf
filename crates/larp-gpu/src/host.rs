@@ -13552,6 +13552,15 @@ impl HostList {
         self.deferred().kept_ids.contains(&(object.as_raw() as usize))
     }
 
+    #[cfg(test)]
+    pub(crate) fn card_constants_for_test(&self) -> Option<ID3D12Resource> {
+        self.card_constants
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|c| c.0.clone())
+    }
+
     /// Whether this is the list's first sight of `id` since its reset: the
     /// address of a thing alive that the list then holds as one
     /// ([`HostList::hold`]), among the objects' own ([`HostList::keep`]).
@@ -18324,5 +18333,40 @@ mod removal_report_tests {
         assert!(text.contains("; command 3 (op 42 DispatchMesh): first"), "{text}");
         assert!(text.contains("; command 5 (op 42 DispatchMesh): second"), "{text}");
         assert!(!text.contains("command 7"), "{text}");
+    }
+}
+
+#[cfg(test)]
+mod card_constants_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires D3D12; real lists and a buffer of pieces as the host copy, no title"]
+    fn a_released_lists_card_constants_go_to_the_next_list() {
+        let host = host().unwrap();
+        let start = 1 << 40;
+        let copy = host.uav_buffer(Pool::Bind, 1 << 16).unwrap();
+        let shadow = crate::shadow::Shadow::pieces(copy, start, 1 << 16);
+        let first = host.new_list().unwrap();
+        let (chunk, at) = first.card_constants_at(&shadow, start, 256).unwrap();
+        assert_eq!(at, 0);
+        first.close();
+        // Given back unrun, as `crate::rr`'s conversion test does: what is
+        // asked here is where the chunk goes, not what the card copies.
+        first.release();
+        assert!(
+            first.card_constants_for_test().is_none(),
+            "a released list holds no chunk"
+        );
+        let second = host.new_list().unwrap();
+        let (again, at) = second.card_constants_at(&shadow, start, 256).unwrap();
+        assert_eq!(at, 0);
+        assert_eq!(
+            again.as_raw(),
+            chunk.as_raw(),
+            "the next list's first copy takes it"
+        );
+        second.close();
+        second.release();
     }
 }
