@@ -1071,10 +1071,13 @@ const UAV_BARRIER: Barrier = Barrier {
 /// them (`is_buffer`).
 fn waits_for_buffers(barriers: &[Barrier], is_buffer: impl Fn(This) -> bool) -> bool {
     // Buffers have host copies, not resources the barrier can name: a
-    // barrier on one waits for every shader write before it.
-    barriers
-        .iter()
-        .any(|b| b.kind != 1 && !b.first.is_null() && is_buffer(b.first))
+    // barrier on one waits for every shader write before it. A split
+    // barrier waits at its second half alone: that wait covers the writes
+    // before the first half too, and one there would end the overlap the
+    // split is for.
+    barriers.iter().any(|b| {
+        b.kind != 1 && b.flags & BEGIN_ONLY == 0 && !b.first.is_null() && is_buffer(b.first)
+    })
 }
 
 /// Returns the console's barrier "actions" (none).
