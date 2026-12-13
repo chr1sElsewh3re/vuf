@@ -32,7 +32,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+          # The branch check needs the base tag, the fix branches and meta.
+          fetch-depth: 0
           persist-credentials: false
+      - name: Check branch rules
+        # The script comes from meta (the commit this workflow runs from) and
+        # runs from outside the checkout, which the build needs clean. The runner
+        # ends a powershell step with its last exit code, so a failed rule stops it.
+        run: |
+          $script = Join-Path $env:RUNNER_TEMP 'check-branch.ps1'
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          git show "$($env:GITHUB_SHA):fork-tools/check-branch.ps1" | Set-Content -LiteralPath $script -Encoding UTF8
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read fork-tools/check-branch.ps1 from meta.' }
+          & $script -MetaRef $env:GITHUB_SHA
       - uses: actions/setup-node@v4
         with:
           node-version: '24'

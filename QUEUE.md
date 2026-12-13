@@ -20,6 +20,7 @@ Official VODKA v0.7.0, measured by Chris on 13 Dec 2026 in the tuning work (priv
 Settings: 2560x1440, DLSS Quality, preset M, frame generation 2x, cap 30, stream budget 3000, INT8 Auto - Precision, Ray Reconstruction off, LARP_DLSS_INT8_FG=1.
 Real FPS per draw band: 26.5 (2.5-5k), 25.6 (5-7k), 22.8 (7-9k), 22.0 (9k+).
 VRAM peak 6,943 MB of about 7,202 MB. 24 hitches in 9 minutes.
+`fork-tools/compare-runs.ps1` on the log of this run gives the same fps per band (lines of 2,500 draws/frame or more) and 25 hitches (whole session, world loading included). Compare the base build with that tool, not with the 24.
 The base build of the fork must reach these numbers within its own run-to-run noise. This run replaces the separate sanity run of the official binary.
 The numbers come from chat excerpts. Check them against the plan file when it is in the tuning repository.
 
