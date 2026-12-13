@@ -6,8 +6,10 @@
 //! in the timing run every submission is waited for, so CPU and GPU never
 //! overlap there.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
@@ -2437,6 +2439,8 @@ pub(crate) struct HostList {
     /// A device-local buffer constant buffer views of the list read, filled by copies on the card ([`HostList::card_constants`]):
     /// the buffer, the bytes used, and whether it is in the constant buffer
     /// state (it decays to the common state when a submission has run).
+    /// Kept across resets; given back at [`HostList::release`]
+    /// ([`SPARE_CARD_CONSTANTS`]).
     card_constants: Mutex<Option<(ID3D12Resource, u64, bool)>>,
     /// What those copies read: the host copy (its pointer) and the title
     /// addresses (from, to), for the order between the host queues
@@ -3438,6 +3442,54 @@ fn give_chunks_to<T>(chunks: &mut Vec<(T, u64)>, pool: &Mutex<Spare<T>>, alive: 
     } else {
         chunks.clear();
     }
+}
+
+/// Constants chunks of released lists ([`HostList::release`]), for the next
+/// list's first copy of constants on the card ([`HostList::card_constants_at`]),
+/// each with when it was given: oldest at the front, last given (taken first)
+/// at the back. Taken and given once per recording, never per draw.
+static SPARE_CARD_CONSTANTS: Mutex<VecDeque<(ID3D12Resource, Instant)>> =
+    Mutex::new(VecDeque::new());
+
+/// How long a chunk of [`SPARE_CARD_CONSTANTS`] may sit untaken before it is
+/// let go, and its heap piece with it. Lists are released after each run and
+/// record again the next frame, so in steady frames every chunk is taken back
+/// well within it and none is made or freed; only a burst's excess lapses.
+const SPARE_CARD_CONSTANTS_AGE: Duration = Duration::from_secs(2);
+
+/// The most chunks [`SPARE_CARD_CONSTANTS`] keeps (1 MiB each), a safety net
+/// past the age: the ~100 host lists a frame of gameplay records
+/// (`SPARE_STATES_MOST` in `crate::list`), with room, for 128 MiB at most.
+const SPARE_CARD_CONSTANTS_MOST: usize = 128;
+
+/// A released list's constants chunk, kept for the next list; the chunks that
+/// lapse ([`keep_spare`]) are let go outside the lock.
+fn give_card_constants(chunk: ID3D12Resource) {
+    let now = Instant::now();
+    let mut spare = SPARE_CARD_CONSTANTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let gone = keep_spare(&mut spare, chunk, now);
+    drop(spare);
+    drop(gone);
+}
+
+/// `chunk` given to `spare` at `now`, after the oldest chunks that sat longer
+/// than [`SPARE_CARD_CONSTANTS_AGE`], or would leave no room under
+/// [`SPARE_CARD_CONSTANTS_MOST`], are taken out and handed back. Giving is the
+/// only way `spare` grows, so this bounds it with no timer.
+fn keep_spare<T>(spare: &mut VecDeque<(T, Instant)>, chunk: T, now: Instant) -> Vec<T> {
+    let mut gone = Vec::new();
+    while let Some(&(_, given)) = spare.front() {
+        if spare.len() < SPARE_CARD_CONSTANTS_MOST
+            && now.saturating_duration_since(given) <= SPARE_CARD_CONSTANTS_AGE
+        {
+            break;
+        }
+        gone.extend(spare.pop_front().map(|(chunk, _)| chunk));
+    }
+    spare.push_back((chunk, now));
+    gone
 }
 
 #[cfg(test)]
@@ -12137,6 +12189,18 @@ impl HostList {
     pub(crate) fn release(&self) {
         self.finish_pending_close();
         self.clear();
+        // A list given back may wait among the idle ones for long: its
+        // constants chunk goes to the next list that copies constants on the
+        // card. Every submission of the list has run, so the card reads
+        // nothing of it any more, and it is in the common state again.
+        let chunk = self
+            .card_constants
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some((chunk, _, _)) = chunk {
+            give_card_constants(chunk);
+        }
         *self.leases.lock().unwrap_or_else(|e| e.into_inner()) = [None, None];
     }
 
@@ -12874,8 +12938,33 @@ impl HostList {
         self.mark_dirty(DIRTY_CARD_CONSTANTS | DIRTY_CARD_READS);
         let mut c = self.card_constants.lock().unwrap_or_else(|e| e.into_inner());
         if c.is_none() {
-            let buffer = host.uav_buffer(Pool::Bind, SIZE)?;
-            name(&buffer, || "list constants on the card".into());
+            // A chunk a released list gave back, or a piece of a heap of ours
+            // (`crate::heaps`). Neither is zeroed: it holds what earlier
+            // recordings copied, as the chunk of a list reset and recorded
+            // again always did. A view of the list reads the bytes a copy
+            // below wrote before it in the same recording; past them (to its
+            // 256-byte room) a reused chunk never held zeros either.
+            let spare = SPARE_CARD_CONSTANTS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pop_back()
+                .map(|(chunk, _)| chunk);
+            let buffer = match spare {
+                Some(buffer) => buffer,
+                None => {
+                    let buffer = crate::heaps::buffer(
+                        &host.device,
+                        crate::heaps::Kind::Card,
+                        Pool::Bind,
+                        SIZE,
+                        D3D12_RESOURCE_STATE_COMMON,
+                        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                    )
+                    .or_else(|| host.uav_buffer(Pool::Bind, SIZE))?;
+                    name(&buffer, || "list constants on the card".into());
+                    buffer
+                }
+            };
             *c = Some((buffer, 0, false));
         }
         let (buffer, used, readable) = c.as_mut()?;
@@ -18339,6 +18428,65 @@ mod removal_report_tests {
 #[cfg(test)]
 mod card_constants_tests {
     use super::*;
+
+    #[test]
+    fn spare_chunks_past_the_most_let_the_oldest_go() {
+        let base = Instant::now();
+        let mut spare = VecDeque::new();
+        for chunk in 0..SPARE_CARD_CONSTANTS_MOST {
+            assert!(keep_spare(&mut spare, chunk, base).is_empty());
+        }
+        assert_eq!(keep_spare(&mut spare, 999, base), vec![0]);
+        assert_eq!(spare.len(), SPARE_CARD_CONSTANTS_MOST);
+        assert_eq!(spare.back().map(|s| s.0), Some(999));
+    }
+
+    #[test]
+    fn spare_chunks_older_than_the_age_go_at_the_next_give() {
+        let base = Instant::now();
+        let mut spare = VecDeque::new();
+        assert!(keep_spare(&mut spare, 1, base).is_empty());
+        assert!(keep_spare(&mut spare, 2, base).is_empty());
+        let fresh = base + SPARE_CARD_CONSTANTS_AGE;
+        assert!(keep_spare(&mut spare, 3, fresh).is_empty());
+        let later = base + SPARE_CARD_CONSTANTS_AGE + Duration::from_millis(1);
+        assert_eq!(keep_spare(&mut spare, 4, later), vec![1, 2]);
+        let left: Vec<_> = spare.iter().map(|s| s.0).collect();
+        assert_eq!(left, vec![3, 4], "the fresh ones stay");
+    }
+
+    #[test]
+    fn the_last_spare_chunk_given_is_taken_first() {
+        let base = Instant::now();
+        let mut spare = VecDeque::new();
+        for (chunk, ms) in [(1, 0), (2, 10), (3, 20)] {
+            keep_spare(&mut spare, chunk, base + Duration::from_millis(ms));
+        }
+        assert_eq!(spare.pop_back().map(|s| s.0), Some(3));
+        assert_eq!(spare.pop_back().map(|s| s.0), Some(2));
+    }
+
+    #[test]
+    fn steady_frames_let_no_spare_chunk_go() {
+        // 100 lists a frame, each released after its run and recording again
+        // the next frame, for ten minutes at 60 frames a second.
+        let base = Instant::now();
+        let mut spare = VecDeque::new();
+        let mut held: Vec<u32> = (0..100).collect();
+        for frame in 0..36_000u64 {
+            let now = base + Duration::from_micros(frame * 16_667);
+            for chunk in held.drain(..) {
+                assert!(
+                    keep_spare(&mut spare, chunk, now).is_empty(),
+                    "frame {frame}"
+                );
+            }
+            while held.len() < 100 {
+                held.push(spare.pop_back().unwrap().0);
+            }
+        }
+        assert!(spare.is_empty());
+    }
 
     #[test]
     #[ignore = "requires D3D12; real lists and a buffer of pieces as the host copy, no title"]
